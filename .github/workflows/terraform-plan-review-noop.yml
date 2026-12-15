@@ -1,0 +1,39 @@
+# Posts a passing `Terraform Plan Review` status on PRs to main that touch nothing under
+# terraform-resources/, so the check can be required on main without blocking Helm/Flux-only PRs.
+# PRs that touch terraform-resources/ get no status from this workflow; the real gate
+# (/stack:tf-plan-review) posts theirs.
+name: TF plan-review autopass
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  post-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Post success when the PR touches nothing under terraform-resources/
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          files="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+          if printf '%s\n' "$files" | grep -q '^terraform-resources/'; then
+            echo "terraform-resources/ changed; leaving Terraform Plan Review to the plan-review gate."
+            exit 0
+          fi
+          gh api "repos/${REPO}/statuses/${HEAD_SHA}" \
+            -f state=success \
+            -f context='Terraform Plan Review' \
+            -f description='No Terraform changes' \
+            -f target_url="${GITHUB_SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID}"
